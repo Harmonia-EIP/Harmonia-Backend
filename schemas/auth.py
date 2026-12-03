@@ -3,7 +3,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field, StringConstraints
 
 from schemas.common import USERNAME_PATTERN, NormalizedEmail, Password
-from schemas.user_params import PaletteColorSchema
+from schemas.user_params import PaletteColorSchema, TooltipMode
 
 # Champs vides acceptés ici : AuthService renvoie alors MISSING_PARAM.
 SignUpName = Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)]
@@ -45,4 +45,5 @@ class AuthResponseSchema(BaseModel):
     token: str
     palette: list[PaletteColorSchema] | None = None
     last_color_id: int | None = None
+    tooltip_mode: TooltipMode | None = None
     avatar_url: str | None = None

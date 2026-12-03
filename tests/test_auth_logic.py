@@ -78,7 +78,7 @@ def test_signin_unknown_user_is_401_like_a_wrong_password(burn):
 @patch("services.auth_service.verify_password", return_value=True)
 def test_signin_success_returns_versioned_token(_verify, profile_cls):
     profile_cls.return_value.get_or_create_params.return_value = SimpleNamespace(
-        palette=None, last_color_id=1
+        palette=None, last_color_id=1, tooltip_mode="all"
     )
 
     result = signin(db_returning(make_user(token_version=4)))
@@ -90,9 +90,12 @@ def test_signin_success_returns_versioned_token(_verify, profile_cls):
 
 @patch("services.auth_service.verify_password", return_value=True)
 def test_signin_disabled_account(_verify):
-    with pytest.raises(InvalidCredentialsException) as exc:
+    from exceptions.custom_exceptions import AccountDisabledException
+
+    with pytest.raises(AccountDisabledException) as exc:
         signin(db_returning(make_user(is_active=False)))
-    assert exc.value.detail == "Account disabled."
+    assert exc.value.status_code == 403
+    assert exc.value.error_code == ErrorCode.ACCOUNT_DISABLED
 
 
 @pytest.mark.parametrize(
@@ -205,3 +208,48 @@ def test_signup_is_rate_limited_per_ip(auth_cls, client):
         assert client.post("/auth/signup", json=SIGNUP).status_code == 409
 
     assert_error(client.post("/auth/signup", json=SIGNUP), 429, ErrorCode.RATE_LIMITED)
+
+
+# ---------------- signup : chemins restants ----------------
+
+
+@pytest.mark.parametrize("field", ["first_name", "last_name", "username"])
+@patch("services.auth_service.ProfileService")
+def test_signup_blank_field_is_missing_param(_profile_cls, field):
+    from exceptions.custom_exceptions import MissingParamException
+
+    with pytest.raises(MissingParamException) as exc:
+        AuthService(MagicMock()).signup(SignUpSchema(**{**SIGNUP, field: "   "}))
+    assert field in exc.value.detail
+
+
+@patch("services.auth_service.ProfileService")
+def test_signup_username_taken(profile_cls):
+    profile_cls.return_value.email_taken.return_value = False
+    profile_cls.return_value.username_taken.return_value = True
+    with pytest.raises(UserAlreadyExistsException) as exc:
+        AuthService(MagicMock()).signup(SignUpSchema(**SIGNUP))
+    assert "username" in exc.value.detail
+
+
+@patch("services.auth_service.hash_password", return_value="HASH")
+@patch("services.auth_service.ProfileService")
+def test_signup_success_returns_token_and_default_palette(profile_cls, _hash):
+    profile_cls.return_value.email_taken.return_value = False
+    profile_cls.return_value.username_taken.return_value = False
+    db = MagicMock()
+
+    def give_id(obj=None):
+        for call in db.add.call_args_list:
+            added = call.args[0]
+            if getattr(added, "id", None) is None and hasattr(added, "email"):
+                added.id = 42
+
+    db.flush.side_effect = give_id
+
+    result = AuthService(db).signup(SignUpSchema(**SIGNUP))
+
+    assert result["user_id"] == 42 and result["email"] == "john@test.com"
+    assert decode_jwt_token(result["token"])["ver"] == 0
+    assert [c["id"] for c in result["palette"]] == [1, 2, 3]
+    db.commit.assert_called_once()

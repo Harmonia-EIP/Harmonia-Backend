@@ -22,6 +22,11 @@ GENERATE_PATH = "generate-preset"
 REFINE_PATH = "refine-preset"
 MODELS_PATH = "models"
 
+# Gain de sortie du plugin : l'IA ne le gère pas encore. Le backend ne le lui
+# envoie jamais et l'ajoute aux paramètres enregistrés dans l'historique, pour
+# que le plugin le récupère en rechargeant une entrée.
+OUTPUT_GAIN_PARAM = "output_gain"
+
 
 def _build_ai_url(path: str) -> str:
     """Construit l'URL d'un endpoint IA à partir de AI_URL.
@@ -63,8 +68,10 @@ class AiService:
         model_name: str | None,
         user_id: int | None = None,
         variation: int | None = None,
+        output_gain: float | None = None,
     ) -> PresetCharterSchema:
-        """Génère un nouveau preset à partir d'un prompt."""
+        """Génère un nouveau preset à partir d'un prompt. Seul le prompt (et
+        le modèle) part à l'IA ; `output_gain` est seulement historisé."""
 
         data = self._post_to_ai(
             _build_ai_url(GENERATE_PATH),
@@ -78,7 +85,13 @@ class AiService:
         preset = self._parse_preset(data)
 
         preset.history_entry = self._save_history(
-            user_id, "generate", prompt, preset, model_id, model_name
+            user_id,
+            "generate",
+            prompt,
+            preset,
+            model_id,
+            model_name,
+            output_gain=output_gain,
         )
         return preset
 
@@ -92,14 +105,22 @@ class AiService:
         user_id: int | None = None,
     ) -> PresetCharterSchema:
         """Affine un preset existant. Les paramètres verrouillés sont forcés
-        à leur valeur d'origine, quelle que soit la réponse de l'IA."""
+        à leur valeur d'origine, quelle que soit la réponse de l'IA.
+
+        `output_gain` est retiré de ce qui part à l'IA puis historisé."""
+
+        output_gain = current_parameters.get(OUTPUT_GAIN_PARAM)
+        ai_parameters = {
+            k: v for k, v in current_parameters.items() if k != OUTPUT_GAIN_PARAM
+        }
+        ai_locked = [name for name in locked_params if name != OUTPUT_GAIN_PARAM]
 
         data = self._post_to_ai(
             _build_ai_url(REFINE_PATH),
             {
                 "prompt": prompt,
-                "parameters": current_parameters,
-                "locked_params": locked_params,
+                "parameters": ai_parameters,
+                "locked_params": ai_locked,
                 "model_id": model_id,
                 "model_name": model_name,
             },
@@ -109,14 +130,21 @@ class AiService:
         # avant la validation du schéma.
         returned = data.get("parameters") if isinstance(data, dict) else None
         if isinstance(returned, dict):
-            for name in locked_params:
-                if name in current_parameters:
-                    returned[name] = current_parameters[name]
+            returned.pop(OUTPUT_GAIN_PARAM, None)  # jamais décidé par l'IA
+            for name in ai_locked:
+                if name in ai_parameters:
+                    returned[name] = ai_parameters[name]
 
         preset = self._parse_preset(data)
 
         preset.history_entry = self._save_history(
-            user_id, "refine", prompt, preset, model_id, model_name
+            user_id,
+            "refine",
+            prompt,
+            preset,
+            model_id,
+            model_name,
+            output_gain=output_gain,
         )
         return preset
 
@@ -129,9 +157,10 @@ class AiService:
         preset: PresetCharterSchema,
         model_id: int | str | None = None,
         model_name: str | None = None,
+        output_gain: float | None = None,
     ) -> HistoryEntryRefSchema | None:
-        """Enregistre le nom, les paramètres et le modèle IA utilisé dans
-        l'historique, et renvoie l'entrée créée (id inclus).
+        """Enregistre le nom, les paramètres (+ output_gain s'il est fourni)
+        et le modèle IA utilisé dans l'historique, et renvoie l'entrée créée.
 
         L'historique ne doit jamais faire échouer une génération réussie :
         en cas d'erreur on logue, on renvoie None et on continue.
@@ -141,13 +170,17 @@ class AiService:
 
         try:
             name = preset.metadata.name or prompt.strip()
+            parameters = dict(preset.parameters)
+            if output_gain is not None:
+                parameters[OUTPUT_GAIN_PARAM] = output_gain
             entry = self.history_service.add(
                 user_id,
                 name,
                 type_,
-                dict(preset.parameters),
+                parameters,
                 model_id=model_id,
                 model_name=model_name,
+                prompt=prompt,
             )
             return HistoryEntryRefSchema(
                 id=entry.id,
@@ -155,6 +188,7 @@ class AiService:
                 type=entry.type,
                 model_id=entry.model_id,
                 model_name=entry.model_name,
+                prompt=entry.prompt,
                 created_at=entry.created_at,
                 last_used_at=entry.last_used_at,
             )
@@ -209,7 +243,7 @@ class AiService:
             or "metadata" not in data
         ):
             raise AiInvalidResponseException(
-                "Réponse IA invalide : 'metadata' ou 'parameters' manquant."
+                "Invalid AI response: 'metadata' or 'parameters' is missing."
             )
 
         try:

@@ -11,5 +11,7 @@ class HistoryEntrySchema(BaseModel):
     parameters: dict[str, float]
     model_id: str | None = None
     model_name: str | None = None
+    # Prompt d'origine (None pour les entrées antérieures à son ajout)
+    prompt: str | None = None
     created_at: datetime
     last_used_at: datetime

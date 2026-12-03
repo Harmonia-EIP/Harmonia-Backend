@@ -12,6 +12,11 @@ from database.connection import check_db_connection, db_is_healthy
 from exceptions.exception_handlers import register_exception_handlers
 from routes.ai import router as ai_router
 from routes.auth import router as auth_router
+from routes.comments import router as comments_router
+from routes.friends import router as friends_router
+from routes.library import router as library_router
+from routes.notifications import router as notifications_router
+from routes.presets import router as presets_router
 from routes.profile import router as profile_router
 from services.avatar_service import UPLOAD_DIR
 from utils.jwt_handler import get_jwt_secret
@@ -35,7 +40,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="Harmonia API",
     description="Backend API for Harmonia audio plugin (auth, AI, profile)",
-    version="1.4.0",
+    version="2.0.0",
     contact={"name": "Pereira Noé", "email": "noe.pereira@epitech.eu"},
     docs_url="/docs",
     redoc_url="/redoc",
@@ -76,6 +81,13 @@ app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 app.include_router(auth_router, prefix="/auth", tags=["Auth"])
 app.include_router(profile_router, prefix="/profile", tags=["Profiles"])
 app.include_router(ai_router, prefix="/ai", tags=["AI"])
+app.include_router(presets_router, prefix="/presets", tags=["Presets"])
+app.include_router(library_router, prefix="/library", tags=["Library"])
+app.include_router(friends_router, prefix="/friends", tags=["Friends"])
+app.include_router(comments_router, prefix="/comments", tags=["Comments"])
+app.include_router(
+    notifications_router, prefix="/notifications", tags=["Notifications"]
+)
 
 WELCOME_PAGE = Path("docs/swagger_welcome_page.html")
 

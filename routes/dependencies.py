@@ -28,6 +28,22 @@ def get_current_user(
     return ProfileService(db).get_current_user(request.headers.get("Authorization"))
 
 
+def get_optional_user(
+    request: Request,
+    db: DbSession,
+    _credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Security(_bearer)
+    ] = None,
+) -> User | None:
+    """Visiteur anonyme (None) si aucun header Authorization ; sinon même
+    contrôle que get_current_user (un token invalide ou expiré reste une
+    erreur, pour que le client sache qu'il doit se reconnecter)."""
+    header = request.headers.get("Authorization")
+    if not header:
+        return None
+    return ProfileService(db).get_current_user(header)
+
+
 def get_current_admin(
     user: Annotated[User, Depends(get_current_user)], db: DbSession
 ) -> User:
@@ -37,3 +53,4 @@ def get_current_admin(
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
 CurrentAdmin = Annotated[User, Depends(get_current_admin)]
+OptionalUser = Annotated[User | None, Depends(get_optional_user)]

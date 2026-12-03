@@ -10,6 +10,7 @@ class ErrorCode(str, Enum):
     USER_NOT_FOUND = "USER_NOT_FOUND"
     INVALID_CREDENTIALS = "INVALID_CREDENTIALS"
     INVALID_EMAIL = "INVALID_EMAIL"
+    ACCOUNT_DISABLED = "ACCOUNT_DISABLED"
     # Token
     TOKEN_MISSING = "TOKEN_MISSING"
     TOKEN_INVALID = "TOKEN_INVALID"
@@ -28,6 +29,12 @@ class ErrorCode(str, Enum):
     AI_INVALID_RESPONSE = "AI_INVALID_RESPONSE"
     # Validation
     VALIDATION_ERROR = "VALIDATION_ERROR"
+    # Génériques (routes inconnues, conflits en base, erreurs inattendues)
+    NOT_FOUND = "NOT_FOUND"
+    METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
+    HTTP_ERROR = "HTTP_ERROR"
+    CONFLICT = "CONFLICT"
+    INTERNAL_ERROR = "INTERNAL_ERROR"
 
     # History
     HISTORY_NOT_FOUND = "HISTORY_NOT_FOUND"
@@ -37,6 +44,27 @@ class ErrorCode(str, Enum):
     UNSUPPORTED_IMAGE_FORMAT = "UNSUPPORTED_IMAGE_FORMAT"
     # Rate limiting
     RATE_LIMITED = "RATE_LIMITED"
+    # Presets / liste commune
+    PRESET_NOT_FOUND = "PRESET_NOT_FOUND"
+    INVALID_TAG = "INVALID_TAG"
+    LIBRARY_FULL = "LIBRARY_FULL"
+    ALREADY_IN_LIBRARY = "ALREADY_IN_LIBRARY"
+    NOT_IN_LIBRARY = "NOT_IN_LIBRARY"
+    # Amis / partage
+    CANNOT_FRIEND_SELF = "CANNOT_FRIEND_SELF"
+    ALREADY_FRIENDS = "ALREADY_FRIENDS"
+    FRIEND_REQUEST_EXISTS = "FRIEND_REQUEST_EXISTS"
+    FRIEND_REQUEST_NOT_FOUND = "FRIEND_REQUEST_NOT_FOUND"
+    NOT_FRIENDS = "NOT_FRIENDS"
+    SHARE_NOT_FOUND = "SHARE_NOT_FOUND"
+    # Notes / commentaires
+    CANNOT_RATE_OWN = "CANNOT_RATE_OWN"
+    PRESET_NOT_PUBLISHED = "PRESET_NOT_PUBLISHED"
+    COMMENTS_DISABLED = "COMMENTS_DISABLED"
+    COMMENT_NOT_FOUND = "COMMENT_NOT_FOUND"
+    INVALID_COMMENT = "INVALID_COMMENT"
+    # Notifications
+    NOTIFICATION_NOT_FOUND = "NOTIFICATION_NOT_FOUND"
 
 
 class AppException(HTTPException):
@@ -87,6 +115,13 @@ class InvalidCredentialsException(AppException):
 class InvalidEmailException(AppException):
     def __init__(self, message: str = "Invalid email."):
         super().__init__(status.HTTP_400_BAD_REQUEST, ErrorCode.INVALID_EMAIL, message)
+
+
+class AccountDisabledException(AppException):
+    """Compte désactivé par un admin : au login comme sur toute route."""
+
+    def __init__(self, message: str = "This account has been disabled."):
+        super().__init__(status.HTTP_403_FORBIDDEN, ErrorCode.ACCOUNT_DISABLED, message)
 
 
 # ---------------- TOKEN ----------------
@@ -231,3 +266,121 @@ class RateLimitedException(AppException):
             "Too many requests, please try again later.",
             headers={"Retry-After": str(retry_after)},
         )
+
+
+# ---------------- PRESETS ----------------
+
+
+class PresetNotFoundException(AppException):
+    """Preset inexistant OU inaccessible : on ne révèle pas son existence."""
+
+    def __init__(self, message: str = "Preset not found."):
+        super().__init__(status.HTTP_404_NOT_FOUND, ErrorCode.PRESET_NOT_FOUND, message)
+
+
+class InvalidTagException(AppException):
+    def __init__(self, unknown: list[str]):
+        super().__init__(
+            status.HTTP_400_BAD_REQUEST,
+            ErrorCode.INVALID_TAG,
+            f"Unknown tag(s): {', '.join(unknown)}.",
+        )
+
+
+class LibraryFullException(AppException):
+    def __init__(self, limit: int):
+        super().__init__(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.LIBRARY_FULL,
+            f"Your preset list is full ({limit} max): remove one first.",
+        )
+
+
+class AlreadyInLibraryException(AppException):
+    def __init__(self):
+        super().__init__(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.ALREADY_IN_LIBRARY,
+            "This preset is already in your list.",
+        )
+
+
+class NotInLibraryException(AppException):
+    def __init__(self):
+        super().__init__(
+            status.HTTP_404_NOT_FOUND,
+            ErrorCode.NOT_IN_LIBRARY,
+            "This preset is not in your list.",
+        )
+
+
+# ---------------- COMMUNAUTÉ ----------------
+
+
+def _community(status_code: int, code: ErrorCode, default: str):
+    """Fabrique une exception métier (status + code + message par défaut)."""
+
+    class _Exc(AppException):
+        def __init__(self, message: str = default):
+            super().__init__(status_code, code, message)
+
+    _Exc.__name__ = (
+        "".join(part.title() for part in code.value.split("_")) + "Exception"
+    )
+    return _Exc
+
+
+CannotFriendSelfException = _community(
+    status.HTTP_400_BAD_REQUEST,
+    ErrorCode.CANNOT_FRIEND_SELF,
+    "You cannot send a friend request to yourself.",
+)
+AlreadyFriendsException = _community(
+    status.HTTP_409_CONFLICT, ErrorCode.ALREADY_FRIENDS, "You are already friends."
+)
+FriendRequestExistsException = _community(
+    status.HTTP_409_CONFLICT,
+    ErrorCode.FRIEND_REQUEST_EXISTS,
+    "A friend request is already pending.",
+)
+FriendRequestNotFoundException = _community(
+    status.HTTP_404_NOT_FOUND,
+    ErrorCode.FRIEND_REQUEST_NOT_FOUND,
+    "Friend request not found.",
+)
+NotFriendsException = _community(
+    status.HTTP_400_BAD_REQUEST,
+    ErrorCode.NOT_FRIENDS,
+    "You can only do this with your friends.",
+)
+ShareNotFoundException = _community(
+    status.HTTP_404_NOT_FOUND,
+    ErrorCode.SHARE_NOT_FOUND,
+    "This preset is not shared with this user.",
+)
+CannotRateOwnException = _community(
+    status.HTTP_403_FORBIDDEN,
+    ErrorCode.CANNOT_RATE_OWN,
+    "You cannot rate your own preset.",
+)
+PresetNotPublishedException = _community(
+    status.HTTP_400_BAD_REQUEST,
+    ErrorCode.PRESET_NOT_PUBLISHED,
+    "Only published presets can be rated.",
+)
+CommentsDisabledException = _community(
+    status.HTTP_403_FORBIDDEN,
+    ErrorCode.COMMENTS_DISABLED,
+    "Comments are only available on shared or published presets.",
+)
+CommentNotFoundException = _community(
+    status.HTTP_404_NOT_FOUND, ErrorCode.COMMENT_NOT_FOUND, "Comment not found."
+)
+InvalidCommentException = _community(
+    status.HTTP_400_BAD_REQUEST, ErrorCode.INVALID_COMMENT, "Invalid comment."
+)
+NotificationNotFoundException = _community(
+    status.HTTP_404_NOT_FOUND,
+    ErrorCode.NOTIFICATION_NOT_FOUND,
+    "Notification not found.",
+)
