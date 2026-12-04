@@ -4,7 +4,7 @@ from sqlalchemy.orm import relationship
 from database.base import Base
 
 PALETTE_SIZE = 3
-DEFAULT_PALETTE = ["#00D4FF", "#7B8CFF", "#9AA5B8"]
+DEFAULT_PALETTE = ["#00D4FF", "#B884FF", "#D4D8DE"]
 DEFAULT_LAST_COLOR_ID = 1
 
 # Info-bulles affichées (site et plugin) : tout, paramètres audio seuls,
