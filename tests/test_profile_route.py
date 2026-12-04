@@ -206,6 +206,25 @@ def test_update_palette(client, service):
     assert payload.colors[0].color.upper() == "#FF0000"
 
 
+def test_update_tooltip_mode(client, service):
+    service.update_palette.return_value = UserParamsResponse(
+        user_id=1,
+        palette=build_palette(*DEFAULT_PALETTE),
+        last_color_id=1,
+        tooltip_mode="audio",
+    )
+
+    res = client.put(
+        "/profile/1/palette", json={"tooltip_mode": "audio"}, headers=HEADERS
+    )
+
+    assert res.status_code == 200
+    assert res.json()["tooltip_mode"] == "audio"
+    payload = service.update_palette.call_args.args[2]
+    assert payload.tooltip_mode == "audio"
+    assert payload.colors is None and payload.last_color_id is None
+
+
 def test_update_palette_forbidden(client, service):
     service.update_palette.side_effect = NoPermissionException("only yours")
 
@@ -221,6 +240,7 @@ def test_update_palette_forbidden(client, service):
         {"last_color_id": 99},  # id hors 1..3
         {"colors": [{"id": 1, "color": "not-a-hex"}]},
         {"colors": [{"id": 7, "color": "#FFFFFF"}]},
+        {"tooltip_mode": "loud"},  # mode inconnu
     ],
 )
 def test_update_palette_invalid_body_is_422(client, service, body):
@@ -271,11 +291,15 @@ def test_credentials_changes_are_rate_limited(client, service):
     ],
 )
 def test_disabled_account_is_rejected_everywhere(client, service, method, url):
-    service.get_current_user.side_effect = NoPermissionException("Account disabled.")
+    from exceptions.custom_exceptions import AccountDisabledException
+
+    service.get_current_user.side_effect = AccountDisabledException()
 
     res = client.request(method, url, json={"first_name": "x"}, headers=HEADERS)
 
-    assert_error(res, 403, ErrorCode.NO_PERMISSION, "Account disabled.")
+    assert_error(
+        res, 403, ErrorCode.ACCOUNT_DISABLED, "This account has been disabled."
+    )
 
 
 def test_new_email_invalid_uses_invalid_email_code(client, service):
@@ -285,3 +309,83 @@ def test_new_email_invalid_uses_invalid_email_code(client, service):
         headers=HEADERS,
     )
     assert_error(res, 400, ErrorCode.INVALID_EMAIL, "Invalid email.")
+
+
+# ---------- historique : prompt d'origine ----------
+
+
+def test_get_me_returns_history_prompt(client, service):
+    from schemas.history import HistoryEntrySchema
+
+    entry = dict(
+        type="generate",
+        parameters={"cutoff": 0.5},
+        created_at=NOW,
+        last_used_at=NOW,
+    )
+    service.get_profile.return_value = profile_schema().model_copy(
+        update={
+            "history": [
+                HistoryEntrySchema(id=1, name="Warm", prompt="warm pad", **entry),
+                HistoryEntrySchema(id=2, name="Old", **entry),
+            ]
+        }
+    )
+
+    res = client.get("/profile/me", headers=HEADERS)
+
+    assert res.status_code == 200
+    history = res.json()["history"]
+    assert history[0]["prompt"] == "warm pad"
+    assert history[1]["prompt"] is None
+
+
+# ---------- PATCH /me, email, avatar ----------
+
+
+def test_patch_me_updates_profile(client, service):
+    service.update_profile.return_value = profile_schema()
+
+    res = client.patch("/profile/me", json={"first_name": "Jo"}, headers=HEADERS)
+
+    assert res.status_code == 200
+    user, payload = service.update_profile.call_args.args
+    assert payload.first_name == "Jo"
+
+
+def test_put_email_updates_email(client, service):
+    service.update_email.return_value = profile_schema()
+
+    res = client.put(
+        "/profile/me/email",
+        json={"new_email": "New@Mail.com", "current_password": "pwd"},
+        headers=HEADERS,
+    )
+
+    assert res.status_code == 200
+    _, payload = service.update_email.call_args.args
+    assert payload.new_email == "new@mail.com"  # normalisé en minuscules
+
+
+def test_upload_avatar_returns_url(client, service):
+    with patch("routes.profile.AvatarService") as avatar_cls:
+        avatar_cls.return_value.set_avatar.return_value = (
+            "http://x/uploads/avatars/1-a.png"
+        )
+
+        res = client.post(
+            "/profile/me/avatar",
+            files={"file": ("a.png", b"data", "image/png")},
+            headers=HEADERS,
+        )
+
+    assert res.status_code == 200
+    assert res.json() == {"avatar_url": "http://x/uploads/avatars/1-a.png"}
+
+
+def test_delete_avatar(client, service):
+    with patch("routes.profile.AvatarService") as avatar_cls:
+        res = client.delete("/profile/me/avatar", headers=HEADERS)
+
+    assert res.status_code == 204
+    avatar_cls.return_value.remove_avatar.assert_called_once()

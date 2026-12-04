@@ -106,8 +106,21 @@ def test_generate_preset_ok(client, mocks):
         model_id=1,
         model_name="Serum",
         variation=None,
+        output_gain=None,
         user_id=user.id,
     )
+
+
+def test_generate_preset_forwards_output_gain_to_service(client, mocks):
+    _, ai = mocks
+    ai.generate_preset_from_prompt.return_value = PresetCharterSchema(**PRESET)
+
+    res = client.post(
+        "/generate-preset", json={**GENERATE_BODY, "output_gain": 0.8}, headers=HEADERS
+    )
+
+    assert res.status_code == 200
+    assert ai.generate_preset_from_prompt.call_args.kwargs["output_gain"] == 0.8
 
 
 def test_generate_preset_forwards_variation(client, mocks):
@@ -245,3 +258,17 @@ def test_refine_preset_invalid_body_is_422(client, mocks):
     res = client.post("/refine-preset", json={"prompt": "x"}, headers=HEADERS)
 
     assert_error(res, 422, ErrorCode.VALIDATION_ERROR)
+
+
+def test_list_models_requires_auth_then_returns_models(client, mocks):
+    profile, ai = mocks
+    from schemas.ai import AIModelListSchema
+
+    ai.list_models.return_value = AIModelListSchema(
+        count=1, models=[{"id": "charter_v1", "name": "Charter"}]
+    )
+
+    res = client.get("/models", headers=HEADERS)
+
+    assert res.status_code == 200 and res.json()["models"][0]["id"] == "charter_v1"
+    profile.get_current_user.assert_called_once_with("Bearer tok")

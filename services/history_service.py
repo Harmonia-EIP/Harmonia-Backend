@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from exceptions.custom_exceptions import HistoryNotFoundException
 from models.history import History
+from schemas.common import PROMPT_MAX_LENGTH
 
 MAX_HISTORY_PER_USER = 50
 MAX_NAME_LENGTH = 1000
@@ -31,6 +32,7 @@ class HistoryService:
         parameters: dict[str, float],
         model_id: int | str | None = None,
         model_name: str | None = None,
+        prompt: str | None = None,
     ) -> History:
         """Insertion + purge dans la même transaction."""
         now = datetime.now(timezone.utc)
@@ -41,6 +43,7 @@ class HistoryService:
             parameters=parameters,
             model_id=_clip(model_id, MAX_MODEL_ID_LENGTH),
             model_name=_clip(model_name, MAX_MODEL_NAME_LENGTH),
+            prompt=_clip(prompt, PROMPT_MAX_LENGTH),
             created_at=now,
             last_used_at=now,
         )

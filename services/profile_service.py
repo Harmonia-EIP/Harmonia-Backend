@@ -3,6 +3,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from exceptions.custom_exceptions import (
+    AccountDisabledException,
     InvalidCredentialsException,
     NoPermissionException,
     TokenInvalidException,
@@ -13,7 +14,7 @@ from exceptions.custom_exceptions import (
 from models.role import ROLE_ADMIN_ID, ROLE_CODE_BY_ID, ROLE_ID_BY_CODE
 from models.user import User
 from models.user_info import UserInfo
-from models.user_params import DEFAULT_LAST_COLOR_ID, UserParams
+from models.user_params import DEFAULT_LAST_COLOR_ID, DEFAULT_TOOLTIP_MODE, UserParams
 from schemas.history import HistoryEntrySchema
 from schemas.profile import (
     ProfileDetailsSchema,
@@ -68,7 +69,7 @@ class ProfileService:
             raise TokenInvalidException()
 
         if not user.is_active:
-            raise NoPermissionException("Account disabled.")
+            raise AccountDisabledException()
 
         return user
 
@@ -81,7 +82,11 @@ class ProfileService:
         if params:
             return params
 
-        params = UserParams(user_id=user_id, last_color_id=DEFAULT_LAST_COLOR_ID)
+        params = UserParams(
+            user_id=user_id,
+            last_color_id=DEFAULT_LAST_COLOR_ID,
+            tooltip_mode=DEFAULT_TOOLTIP_MODE,
+        )
         for color_id, color in enumerate(UserParams.DEFAULT_PALETTE, start=1):
             params.set_color(color_id, color)
 
@@ -102,6 +107,7 @@ class ProfileService:
                 parameters=h.parameters,
                 model_id=h.model_id,
                 model_name=h.model_name,
+                prompt=h.prompt,
                 created_at=h.created_at,
                 last_used_at=h.last_used_at,
             )
@@ -118,6 +124,7 @@ class ProfileService:
             created_at=user.created_at,
             palette=params.palette,
             last_color_id=params.last_color_id,
+            tooltip_mode=params.tooltip_mode,
             history=history,
         )
 
@@ -211,7 +218,7 @@ class ProfileService:
         hex, au moins un champ) est faite par UpdatePaletteSchema (422)."""
 
         if current_user.id != user_id and current_user.role_id != ROLE_ADMIN_ID:
-            raise NoPermissionException("You can only update your own palette")
+            raise NoPermissionException("You can only update your own palette.")
 
         self._get_user(user_id)
         params = self.get_or_create_params(user_id)
@@ -223,6 +230,9 @@ class ProfileService:
         if data.last_color_id is not None:
             params.last_color_id = data.last_color_id
 
+        if data.tooltip_mode is not None:
+            params.tooltip_mode = data.tooltip_mode
+
         self.db.commit()
         self.db.refresh(params)
 
@@ -230,6 +240,7 @@ class ProfileService:
             user_id=user_id,
             palette=params.palette,
             last_color_id=params.last_color_id,
+            tooltip_mode=params.tooltip_mode,
         )
 
     # ------------------------------------------------------------------
@@ -237,7 +248,7 @@ class ProfileService:
     # ------------------------------------------------------------------
     def ensure_admin(self, user: User) -> None:
         if user.role_id != ROLE_ADMIN_ID:
-            raise NoPermissionException("Admin role required")
+            raise NoPermissionException("Admin role required.")
 
     def get_profile_by_id(self, user_id: int) -> ProfileDetailsSchema:
         return self._build_profile_details(self._get_user(user_id))
@@ -299,4 +310,5 @@ class ProfileService:
             role=ROLE_CODE_BY_ID.get(user.role_id),
             palette=params.palette,
             last_color_id=params.last_color_id,
+            tooltip_mode=params.tooltip_mode,
         )

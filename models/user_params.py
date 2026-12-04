@@ -7,6 +7,11 @@ PALETTE_SIZE = 3
 DEFAULT_PALETTE = ["#00D4FF", "#7B8CFF", "#9AA5B8"]
 DEFAULT_LAST_COLOR_ID = 1
 
+# Info-bulles affichées (site et plugin) : tout, paramètres audio seuls,
+# header / interface seuls, aucune.
+TOOLTIP_MODES = ("all", "audio", "header", "none")
+DEFAULT_TOOLTIP_MODE = "all"
+
 
 def build_palette(*colors: str) -> list[dict]:
     """[{"id": 1, "color": "#..."}, {"id": 2, ...}, {"id": 3, ...}]"""
@@ -23,6 +28,10 @@ class UserParams(Base):
             f"last_color_id >= 1 AND last_color_id <= {PALETTE_SIZE}",
             name="ck_user_params_last_color_id",
         ),
+        CheckConstraint(
+            "tooltip_mode IN ('all', 'audio', 'header', 'none')",
+            name="ck_user_params_tooltip_mode",
+        ),
     )
 
     user_id = Column(
@@ -36,6 +45,14 @@ class UserParams(Base):
 
     # Id (1, 2 ou 3) de la dernière couleur sélectionnée : on rouvre dessus
     last_color_id = Column(Integer, nullable=False, default=DEFAULT_LAST_COLOR_ID)
+
+    # Mode d'info-bulles, partagé entre le site et le plugin
+    tooltip_mode = Column(
+        String(10),
+        nullable=False,
+        default=DEFAULT_TOOLTIP_MODE,
+        server_default=DEFAULT_TOOLTIP_MODE,
+    )
 
     user = relationship("User", back_populates="params")
 

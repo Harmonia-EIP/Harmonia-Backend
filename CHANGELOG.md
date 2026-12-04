@@ -1,5 +1,26 @@
-CHANGELOG.md 📜 - 12/11/2026
+CHANGELOG.md 📜 - 03/12/2026
 All notable changes to the Harmonia backend will be documented in this file.
+
+[2.0.0] - Community
+Added
+Community presets (F21-F34): a preset is created from the plugin (`POST /presets`) or from the history, then kept private, shared with friends or published in the gallery.
+`GET /presets/mine`, `GET /presets/gallery` (search, tags, sort, pagination), `GET /presets/shared-with-me`, `GET /presets/{id}`, `PATCH /presets/{id}` (name, description, tags; parameters are frozen).
+Visibility: `PUT /presets/{id}/status` (private / shared / published), `POST /presets/{id}/unpublish`, `DELETE /presets/{id}` (owner only, removed everywhere).
+Sharing with friends: `GET/POST /presets/{id}/shares`, `DELETE /presets/{id}/shares/{user_id}`.
+"My presets" list shared by the website and the plugin: `GET /library`, `POST /library`, `DELETE /library/{id}` (limit of 100 presets, `LIBRARY_FULL`).
+Fixed list of tags: `GET /presets/tags`.
+Ratings: `PUT/DELETE /presets/{id}/rating` (average and count on every preset, cannot rate your own).
+Comments and version proposals: `GET/POST /presets/{id}/comments`, `PATCH/DELETE /comments/{id}`, `POST /comments/{id}/save-version`, `GET /presets/{id}/versions`; remixes keep a link to the original.
+Friends: `GET /friends`, requests (`GET/POST /friends/requests`, accept, decline, cancel), `DELETE /friends/{id}`.
+Notifications: `GET /notifications`, `GET /notifications/unread-count`, read one / read all, `GET/PUT /notifications/preferences`.
+Presets and history entries store the AI model that generated them (`model_id`, `model_name`); history entries keep their prompt.
+Tooltip level (`tooltip_mode`: all / audio / header / none) saved with the account and returned on sign-in and in the profile, shared by the website and the plugin.
+Changed
+Error contract: every error is `{"detail": {"error_code", "message"}}` with dedicated codes (`PRESET_NOT_FOUND`, `NOT_FRIENDS`, `ALREADY_IN_LIBRARY`, `COMMENTS_DISABLED`, `CANNOT_RATE_OWN`...); `schemas/error.py` removed.
+Rate limiting extended to preset, comment and friend writes.
+Infra
+Alembic migrations 0004 to 0010 (history prompt, presets and library, community, tooltip mode, preset model; preset badges added then dropped).
+Tests: community, edge cases, error contract and presets.
 
 [1.4.0] - Security Hardening, Alembic and CI
 Security

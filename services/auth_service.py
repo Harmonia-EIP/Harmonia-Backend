@@ -3,6 +3,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from exceptions.custom_exceptions import (
+    AccountDisabledException,
     InvalidCredentialsException,
     MissingParamException,
     UserAlreadyExistsException,
@@ -12,6 +13,7 @@ from models.user import User
 from models.user_info import UserInfo
 from models.user_params import (
     DEFAULT_LAST_COLOR_ID,
+    DEFAULT_TOOLTIP_MODE,
     DEFAULT_PALETTE,
     UserParams,
 )
@@ -73,6 +75,7 @@ class AuthService:
                 color_2=DEFAULT_PALETTE[1],
                 color_3=DEFAULT_PALETTE[2],
                 last_color_id=DEFAULT_LAST_COLOR_ID,
+                tooltip_mode=DEFAULT_TOOLTIP_MODE,
             )
             self.db.add(user_params)
             self.db.commit()
@@ -94,6 +97,7 @@ class AuthService:
             "token": issue_token(user),
             "palette": user_params.palette,
             "last_color_id": user_params.last_color_id,
+            "tooltip_mode": user_params.tooltip_mode,
             "avatar_url": None,
         }
 
@@ -123,7 +127,7 @@ class AuthService:
             raise InvalidCredentialsException(INVALID_CREDENTIALS)
 
         if not user.is_active:
-            raise InvalidCredentialsException("Account disabled.")
+            raise AccountDisabledException()
 
         user_info = user.info
         params = ProfileService(self.db).get_or_create_params(user.id)
@@ -136,5 +140,6 @@ class AuthService:
             "token": issue_token(user),
             "palette": params.palette,
             "last_color_id": params.last_color_id,
+            "tooltip_mode": params.tooltip_mode,
             "avatar_url": user_info.avatar_url if user_info else None,
         }

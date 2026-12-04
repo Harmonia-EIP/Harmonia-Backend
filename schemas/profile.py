@@ -11,7 +11,7 @@ from pydantic import (
 
 from schemas.common import USERNAME_PATTERN, NormalizedEmail, Password
 from schemas.history import HistoryEntrySchema
-from schemas.user_params import PaletteColorSchema
+from schemas.user_params import PaletteColorSchema, TooltipMode
 
 RoleCode = Literal["ADMIN", "STAFF", "USER"]
 
@@ -28,6 +28,7 @@ class ProfileSchema(BaseModel):
     created_at: datetime
     palette: list[PaletteColorSchema] | None = None
     last_color_id: int | None = None
+    tooltip_mode: TooltipMode | None = None
     history: list[HistoryEntrySchema] = []
 
 
@@ -47,6 +48,7 @@ class ProfileDetailsSchema(BaseModel):
     role: RoleCode | None = Field(examples=["ADMIN"])
     palette: list[PaletteColorSchema] | None = None
     last_color_id: int | None = None
+    tooltip_mode: TooltipMode | None = None
 
 
 class UpdateRoleSchema(BaseModel):

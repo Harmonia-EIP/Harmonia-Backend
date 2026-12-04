@@ -33,6 +33,7 @@ def generate_preset(payload: GeneratePatchRequest, user: CurrentUser, db: DbSess
         model_id=payload.model_id,
         model_name=payload.model_name,
         variation=payload.variation,
+        output_gain=payload.output_gain,
         user_id=user.id,
     )
 

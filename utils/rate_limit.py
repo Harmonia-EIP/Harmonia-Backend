@@ -32,6 +32,9 @@ LIMITS = {
     "credentials_ip": (10, 900),  # changement d'email / mot de passe
     "ai_ip": (30, 60),
     "ai_models_ip": (60, 60),
+    "presets_write_ip": (60, 60),  # sauvegarde / ajout à la liste
+    "comments_ip": (30, 60),
+    "friends_ip": (30, 60),
 }
 
 _SWEEP_EVERY = 1000

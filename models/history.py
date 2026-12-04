@@ -16,6 +16,7 @@ class History(Base):
     parameters = Column(JSON, nullable=False)  # {nom_param: valeur}
     model_id = Column(String(100), nullable=True)  # modèle IA demandé (id)
     model_name = Column(String(200), nullable=True)  # modèle IA demandé (nom)
+    prompt = Column(String(500), nullable=True)  # prompt d'origine (PROMPT_MAX_LENGTH)
     created_at = Column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
