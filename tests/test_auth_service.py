@@ -42,6 +42,7 @@ SIGNUP_RESPONSE = {
     "token": "T",
     "palette": PALETTE,
     "last_color_id": 2,
+    "tooltip_mode": "all",
     "avatar_url": None,
 }
 SIGNIN_RESPONSE = {

@@ -6,6 +6,7 @@ import pytest
 
 from exceptions.custom_exceptions import HistoryNotFoundException
 from models.history import History
+from schemas.common import PROMPT_MAX_LENGTH
 from services.history_service import (
     MAX_HISTORY_PER_USER,
     MAX_NAME_LENGTH,
@@ -171,6 +172,41 @@ def test_add_truncates_name(name, expected):
     entry = HistoryService(db).add(1, name, "generate", {})
 
     assert entry.name == expected
+
+
+def test_add_stores_prompt():
+    db, _, _ = purge_db([])
+
+    entry = HistoryService(db).add(1, "x", "generate", {}, prompt="warm pad")
+
+    assert entry.prompt == "warm pad"
+
+
+@pytest.mark.parametrize("prompt", [None, "", "   "])
+def test_add_without_prompt_stores_none(prompt):
+    db, _, _ = purge_db([])
+
+    entry = HistoryService(db).add(1, "x", "generate", {}, prompt=prompt)
+
+    assert entry.prompt is None
+
+
+@pytest.mark.parametrize(
+    "prompt, expected",
+    [
+        ("  warm pad  ", "warm pad"),
+        ("x" * PROMPT_MAX_LENGTH, "x" * PROMPT_MAX_LENGTH),
+        ("x" * (PROMPT_MAX_LENGTH + 1), "x" * PROMPT_MAX_LENGTH),
+        ("x" * 5000, "x" * PROMPT_MAX_LENGTH),
+    ],
+)
+def test_add_strips_and_truncates_prompt(prompt, expected):
+    db, _, _ = purge_db([])
+
+    entry = HistoryService(db).add(1, "x", "generate", {}, prompt=prompt)
+
+    assert entry.prompt == expected
+    assert PROMPT_MAX_LENGTH == 500
 
 
 def test_add_flushes_then_purges_then_commits_in_one_transaction():

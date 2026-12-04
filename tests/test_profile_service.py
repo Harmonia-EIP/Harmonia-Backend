@@ -45,10 +45,11 @@ def make_info(username="johndoe", avatar_url=None):
     )
 
 
-def make_params(last_color_id=2):
+def make_params(last_color_id=2, tooltip_mode="all"):
     p = MagicMock()
     p.palette = build_palette(*DEFAULT_PALETTE)
     p.last_color_id = last_color_id
+    p.tooltip_mode = tooltip_mode
     return p
 
 
@@ -150,7 +151,11 @@ def test_get_or_create_params_creates_default():
 def test_get_profile_success():
     user = make_user()
     info = make_info(avatar_url=AVATAR_URL)
-    db = make_db(user=user, info=info, params=make_params(last_color_id=3))
+    db = make_db(
+        user=user,
+        info=info,
+        params=make_params(last_color_id=3, tooltip_mode="audio"),
+    )
 
     result = ProfileService(db).get_profile(user)
 
@@ -161,6 +166,7 @@ def test_get_profile_success():
     assert result.email == "test@test.com"
     assert result.avatar_url == AVATAR_URL
     assert result.last_color_id == 3
+    assert result.tooltip_mode == "audio"
     assert result.palette is not None
     assert isinstance(result.created_at, datetime)
 
@@ -182,6 +188,7 @@ def test_get_profile_without_params_creates_them():
 
     assert result.id == 1
     assert result.last_color_id == 1
+    assert result.tooltip_mode == "all"
     assert db.add.called
     assert db.commit.called
 
@@ -192,7 +199,7 @@ def test_get_profile_user_info_missing():
         ProfileService(make_db(user=user, info=None)).get_profile(user)
 
 
-def make_history_entry(entry_id=1, model_id=None, model_name=None):
+def make_history_entry(entry_id=1, model_id=None, model_name=None, prompt=None):
     now = datetime.now(timezone.utc)
     return SimpleNamespace(
         id=entry_id,
@@ -201,6 +208,7 @@ def make_history_entry(entry_id=1, model_id=None, model_name=None):
         parameters={"gain": 0.5},
         model_id=model_id,
         model_name=model_name,
+        prompt=prompt,
         created_at=now,
         last_used_at=now,
     )
@@ -411,8 +419,10 @@ def test_update_password_success(mock_verify, mock_hash):
 # =========================
 
 
-def palette_data(colors=None, last_color_id=None):
-    return SimpleNamespace(colors=colors, last_color_id=last_color_id)
+def palette_data(colors=None, last_color_id=None, tooltip_mode=None):
+    return SimpleNamespace(
+        colors=colors, last_color_id=last_color_id, tooltip_mode=tooltip_mode
+    )
 
 
 def test_update_palette_self_colors_and_last_color():
@@ -461,6 +471,22 @@ def test_update_palette_only_colors_keeps_last_color():
 
     params.set_color.assert_called_once_with(2, "#123456")
     assert params.last_color_id == 2
+
+
+def test_update_palette_only_tooltip_mode_keeps_the_palette():
+    current = make_user(user_id=2, role_id=ROLE_USER_ID)
+    params = make_params(last_color_id=2)
+    db = make_db(user=current, params=params)
+
+    result = ProfileService(db).update_palette(
+        current, 2, palette_data(tooltip_mode="header")
+    )
+
+    assert not params.set_color.called
+    assert params.last_color_id == 2
+    assert params.tooltip_mode == "header"
+    assert result.tooltip_mode == "header"
+    assert db.commit.called
 
 
 def test_update_palette_admin_on_other_user():
@@ -605,8 +631,10 @@ def test_update_user_active_not_found():
 
 @patch("services.profile_service.decode_jwt_token", return_value={"sub": 1})
 def test_get_current_user_inactive_user_is_rejected(mock_decode):
+    from exceptions.custom_exceptions import AccountDisabledException
+
     db = make_db(user=make_user(is_active=False))
-    with pytest.raises(NoPermissionException):
+    with pytest.raises(AccountDisabledException):
         ProfileService(db).get_current_user("Bearer tok")
 
 
@@ -635,3 +663,89 @@ def test_get_current_user_legacy_token_without_version(mock_decode):
     """Les tokens émis avant l'ajout de "ver" restent valides (version 0)."""
     user = make_user()
     assert ProfileService(make_db(user=user)).get_current_user("tok") is user
+
+
+@patch("services.profile_service.HistoryService")
+def test_get_profile_history_includes_prompt(history_cls):
+    user = make_user()
+    db = make_db(user=user, info=make_info(), params=make_params())
+    history_cls.return_value.list_for_user.return_value = [
+        make_history_entry(1, prompt="warm analog pad"),
+        make_history_entry(2),  # entrée antérieure à l'ajout du prompt
+    ]
+
+    data = ProfileService(db).get_profile(user).model_dump(mode="json")
+
+    assert data["history"][0]["prompt"] == "warm analog pad"
+    assert data["history"][1]["prompt"] is None
+
+
+@patch("services.profile_service.HistoryService")
+def test_get_profile_history_has_no_badge(history_cls):
+    """Plus de badge IA / manuel : seul le type de génération reste."""
+    user = make_user()
+    db = make_db(user=user, info=make_info(), params=make_params())
+    gen, ref = make_history_entry(1), make_history_entry(2)
+    ref.type = "refine"
+    history_cls.return_value.list_for_user.return_value = [gen, ref]
+
+    data = ProfileService(db).get_profile(user).model_dump(mode="json")
+
+    assert [h["type"] for h in data["history"]] == ["generate", "refine"]
+    assert all("origin" not in h for h in data["history"])
+
+
+def test_update_profile_concurrent_username_is_409():
+    """Deux changements de pseudo simultanés : l'IntegrityError devient 409."""
+    from sqlalchemy.exc import IntegrityError
+
+    info = make_info()
+    db = make_db_seq(info, None)
+    db.commit.side_effect = IntegrityError("UPDATE", {}, Exception("dup"))
+
+    with pytest.raises(UserAlreadyExistsException):
+        ProfileService(db).update_profile(make_user(), changes_schema(username="race"))
+    db.rollback.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [{}, {"first_name": None}, {"username": "ab"}, {"username": "bad name"}],
+)
+def test_update_profile_schema_rejects(data):
+    from schemas.profile import UpdateProfileSchema
+
+    with pytest.raises(ValueError):
+        UpdateProfileSchema(**data)
+
+
+def test_update_password_schema_rejects_same_password():
+    from schemas.profile import UpdatePasswordSchema
+
+    with pytest.raises(ValueError):
+        UpdatePasswordSchema(current_password="same-pass", new_password="same-pass")
+
+
+def test_palette_schema_rejects_duplicate_ids():
+    from schemas.user_params import UpdatePaletteSchema
+
+    with pytest.raises(ValueError):
+        UpdatePaletteSchema(
+            colors=[{"id": 1, "color": "#FFFFFF"}, {"id": 1, "color": "#000000"}]
+        )
+
+
+@pytest.mark.parametrize("mode", ["all", "audio", "header", "none"])
+def test_palette_schema_accepts_tooltip_mode_alone(mode):
+    from schemas.user_params import UpdatePaletteSchema
+
+    assert UpdatePaletteSchema(tooltip_mode=mode).tooltip_mode == mode
+
+
+def test_palette_schema_rejects_unknown_tooltip_mode():
+    from pydantic import ValidationError
+
+    from schemas.user_params import UpdatePaletteSchema
+
+    with pytest.raises(ValidationError):
+        UpdatePaletteSchema(tooltip_mode="interface")

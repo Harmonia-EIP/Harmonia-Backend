@@ -40,6 +40,7 @@ def fake_entry(
     id_=3,
     model_id=None,
     model_name=None,
+    prompt=None,
 ):
     return SimpleNamespace(
         id=id_,
@@ -47,6 +48,7 @@ def fake_entry(
         type=type_,
         model_id=model_id,
         model_name=model_name,
+        prompt=prompt,
         created_at=NOW,
         last_used_at=NOW,
     )
@@ -84,7 +86,13 @@ def test_save_history_calls_history_service(svc):
     service._save_history(7, "generate", "warm pad", preset)
 
     history.add.assert_called_once_with(
-        7, "Warm Pad", "generate", {"cutoff": 0.5}, model_id=None, model_name=None
+        7,
+        "Warm Pad",
+        "generate",
+        {"cutoff": 0.5},
+        model_id=None,
+        model_name=None,
+        prompt="warm pad",
     )
 
 
@@ -95,7 +103,7 @@ def test_save_history_passes_model_to_history_service(svc):
     service._save_history(7, "generate", "warm pad", fake_preset(), 1, "Serum")
 
     kwargs = history.add.call_args.kwargs
-    assert kwargs == {"model_id": 1, "model_name": "Serum"}
+    assert kwargs == {"model_id": 1, "model_name": "Serum", "prompt": "warm pad"}
 
 
 def test_save_history_returns_entry_reference(svc):
@@ -186,6 +194,7 @@ def test_generate_attaches_history_entry(mock_post, svc):
         PRESET["parameters"],
         model_id=1,
         model_name="Serum",
+        prompt="warm pad",
     )
 
 
@@ -197,7 +206,8 @@ def test_generate_stores_model_in_history(mock_post, svc):
 
     preset = service.generate_preset_from_prompt("warm pad", 1, "Serum", user_id=7)
 
-    assert history.add.call_args.kwargs == {"model_id": 1, "model_name": "Serum"}
+    assert history.add.call_args.kwargs["model_id"] == 1
+    assert history.add.call_args.kwargs["model_name"] == "Serum"
     assert preset.history_entry.model_id == "1"
     assert preset.history_entry.model_name == "Serum"
 
@@ -210,7 +220,8 @@ def test_generate_without_model_stores_none(mock_post, svc):
 
     preset = service.generate_preset_from_prompt("warm pad", None, None, user_id=7)
 
-    assert history.add.call_args.kwargs == {"model_id": None, "model_name": None}
+    assert history.add.call_args.kwargs["model_id"] is None
+    assert history.add.call_args.kwargs["model_name"] is None
     assert preset.history_entry.model_id is None
     assert preset.history_entry.model_name is None
 
@@ -317,7 +328,8 @@ def test_refine_stores_model_in_history(mock_post, svc):
         "brighter", {"filter_cutoff": 0.1}, [], 1, "Serum", user_id=7
     )
 
-    assert history.add.call_args.kwargs == {"model_id": 1, "model_name": "Serum"}
+    assert history.add.call_args.kwargs["model_id"] == 1
+    assert history.add.call_args.kwargs["model_name"] == "Serum"
     assert preset.history_entry.model_id == "1"
     assert preset.history_entry.model_name == "Serum"
 
@@ -400,3 +412,134 @@ def test_refine_survives_history_failure(mock_post, svc):
 
     assert preset.history_entry is None
     db.rollback.assert_called_once()
+
+
+# =========================
+# output_gain : jamais envoyé à l'IA, toujours historisé
+# =========================
+
+
+@patch.object(AiService, "_post_to_ai")
+def test_generate_sends_only_prompt_and_stores_output_gain(mock_post, svc):
+    service, _, history = svc
+    mock_post.return_value = copy.deepcopy(PRESET)
+    history.add.return_value = fake_entry()
+
+    preset = service.generate_preset_from_prompt(
+        "warm pad", 1, "Serum", user_id=7, output_gain=0.8
+    )
+
+    _, body = mock_post.call_args.args
+    assert "output_gain" not in body
+    assert "parameters" not in body
+    saved_params = history.add.call_args.args[3]
+    assert saved_params == {**PRESET["parameters"], "output_gain": 0.8}
+    # la réponse au plugin reste celle de l'IA
+    assert "output_gain" not in preset.parameters
+
+
+@patch.object(AiService, "_post_to_ai")
+def test_generate_without_output_gain_stores_ai_parameters_only(mock_post, svc):
+    service, _, history = svc
+    mock_post.return_value = copy.deepcopy(PRESET)
+    history.add.return_value = fake_entry()
+
+    service.generate_preset_from_prompt("warm pad", 1, "Serum", user_id=7)
+
+    assert history.add.call_args.args[3] == PRESET["parameters"]
+
+
+@patch.object(AiService, "_post_to_ai")
+def test_refine_strips_output_gain_from_ai_request_and_stores_it(mock_post, svc):
+    service, _, history = svc
+    mock_post.return_value = copy.deepcopy(PRESET)
+    history.add.return_value = fake_entry(type_="refine")
+    current = {"filter_cutoff": 0.1, "reverb_mix": 0.9, "output_gain": 0.7}
+
+    service.refine_preset_from_prompt(
+        "brighter", current, ["reverb_mix", "output_gain"], 1, "Serum", user_id=7
+    )
+
+    _, body = mock_post.call_args.args
+    assert body["parameters"] == {"filter_cutoff": 0.1, "reverb_mix": 0.9}
+    assert body["locked_params"] == ["reverb_mix"]
+    saved_params = history.add.call_args.args[3]
+    assert saved_params["output_gain"] == 0.7
+    assert saved_params["reverb_mix"] == 0.9  # verrouillé, toujours restauré
+    assert current["output_gain"] == 0.7  # la requête du client n'est pas modifiée
+
+
+@patch.object(AiService, "_post_to_ai")
+def test_refine_ignores_output_gain_invented_by_ai(mock_post, svc):
+    service, _, history = svc
+    ai_response = copy.deepcopy(PRESET)
+    ai_response["parameters"]["output_gain"] = 0.1
+    mock_post.return_value = ai_response
+    history.add.return_value = fake_entry(type_="refine")
+
+    service.refine_preset_from_prompt(
+        "brighter",
+        {"filter_cutoff": 0.1, "output_gain": 0.7},
+        [],
+        1,
+        "Serum",
+        user_id=7,
+    )
+
+    assert history.add.call_args.args[3]["output_gain"] == 0.7
+
+
+@patch.object(AiService, "_post_to_ai")
+def test_refine_without_output_gain_stores_none(mock_post, svc):
+    service, _, history = svc
+    mock_post.return_value = copy.deepcopy(PRESET)
+    history.add.return_value = fake_entry(type_="refine")
+
+    service.refine_preset_from_prompt(
+        "brighter", {"filter_cutoff": 0.1}, [], 1, "Serum", user_id=7
+    )
+
+    assert "output_gain" not in history.add.call_args.args[3]
+
+
+# =========================
+# prompt d'origine : stocké et renvoyé dans history_entry
+# =========================
+
+
+@patch.object(AiService, "_post_to_ai")
+def test_generate_stores_prompt_and_returns_it_in_history_entry(mock_post, svc):
+    service, _, history = svc
+    mock_post.return_value = copy.deepcopy(PRESET)
+    history.add.return_value = fake_entry(prompt="warm pad")
+
+    preset = service.generate_preset_from_prompt("warm pad", 1, "Serum", user_id=7)
+
+    assert history.add.call_args.kwargs["prompt"] == "warm pad"
+    assert preset.history_entry.prompt == "warm pad"
+    data = preset.model_dump(mode="json")
+    assert data["history_entry"]["prompt"] == "warm pad"
+
+
+@patch.object(AiService, "_post_to_ai")
+def test_refine_stores_prompt_and_returns_it_in_history_entry(mock_post, svc):
+    service, _, history = svc
+    mock_post.return_value = copy.deepcopy(PRESET)
+    history.add.return_value = fake_entry(type_="refine", prompt="brighter")
+
+    preset = service.refine_preset_from_prompt(
+        "brighter", {"filter_cutoff": 0.1}, [], 1, "Serum", user_id=7
+    )
+
+    assert history.add.call_args.kwargs["prompt"] == "brighter"
+    assert preset.history_entry.prompt == "brighter"
+
+
+def test_history_entry_without_prompt_is_null(svc):
+    service, _, history = svc
+    history.add.return_value = fake_entry(prompt=None)
+
+    res = service._save_history(7, "generate", "warm pad", fake_preset())
+
+    assert res.prompt is None
+    assert res.model_dump(mode="json")["prompt"] is None

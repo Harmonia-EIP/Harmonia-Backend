@@ -18,3 +18,4 @@ uploads/
 *.zip
 
 clean_pycache.py
+.coverage

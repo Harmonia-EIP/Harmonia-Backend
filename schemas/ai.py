@@ -25,6 +25,10 @@ class GeneratePatchRequest(BaseModel):
     # harmonia_v2 only: 0 (or absent) returns the best preset, other values alternatives.
     variation: int | None = Field(None, ge=0, examples=[0])
 
+    # Gain de sortie actuel du plugin : pas envoyé à l'IA, seulement
+    # enregistré dans l'historique (paramètre "output_gain").
+    output_gain: float | None = Field(default=None, examples=[0.8])
+
 
 class PresetMetadataSchema(BaseModel):
     name: str
@@ -45,6 +49,8 @@ class HistoryEntryRefSchema(BaseModel):
     # choisi : le serveur IA a alors utilisé son modèle par défaut).
     model_id: str | None = None
     model_name: str | None = None
+    # Prompt d'origine, pour le remettre dans la barre au rechargement
+    prompt: str | None = None
     created_at: datetime
     last_used_at: datetime
 
