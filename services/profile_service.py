@@ -91,7 +91,18 @@ class ProfileService:
             params.set_color(color_id, color)
 
         self.db.add(params)
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError:
+            # Créés au même moment par une autre requête (plugin + site) :
+            # on garde ceux qui existent déjà.
+            self.db.rollback()
+            existing = (
+                self.db.query(UserParams).filter(UserParams.user_id == user_id).first()
+            )
+            if existing is None:
+                raise
+            return existing
         self.db.refresh(params)
         return params
 
