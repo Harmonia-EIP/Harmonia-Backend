@@ -193,6 +193,9 @@ class FriendService:
                     (Preset.owner_id == b) & (PresetShare.user_id == a),
                 )
             )
+            .order_by(Preset.id)  # ordre fixe : pas d'interblocage
+            .with_for_update(of=Preset)
+            .populate_existing()
             .all()
         )
         presets_service = PresetService(self.db)

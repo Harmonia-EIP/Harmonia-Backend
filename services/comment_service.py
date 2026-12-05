@@ -117,11 +117,11 @@ class CommentService:
         root_id = None
         if data.parent_id is not None:
             replied_to = self._get_in_preset(data.parent_id, preset.id)
-            root = (
-                replied_to
-                if replied_to.parent_id is None
-                else self._get(replied_to.parent_id)
-            )
+            root = self._lock(replied_to.parent_id or replied_to.id)
+            if root is None:  # supprimé pendant la requête
+                raise CommentNotFoundException()
+            if replied_to.id != root.id:
+                self.db.refresh(replied_to)
             if root.deleted_at is not None or replied_to.deleted_at is not None:
                 raise InvalidCommentException("You cannot reply to a deleted comment.")
             root_id = root.id
@@ -158,6 +158,15 @@ class CommentService:
     def delete(self, user: User, comment_id: int) -> None:
         """Auteur du commentaire, propriétaire du preset, ADMIN ou STAFF."""
         comment = self._get(comment_id)
+        # Ordre fixe (racine puis réponse) : pas d'interblocage avec une
+        # réponse ou une autre suppression dans le même fil.
+        root_id = comment.parent_id or comment.id
+        if self._lock(root_id) is None:
+            raise CommentNotFoundException()
+        if comment.parent_id is not None:
+            comment = self._lock(comment.id)
+            if comment is None:
+                raise CommentNotFoundException()
         preset = comment.preset
         if not (self.presets.can_view(user, preset) or is_moderator(user)):
             raise CommentNotFoundException()
@@ -247,6 +256,15 @@ class CommentService:
         except PresetNotFoundException as exc:
             raise CommentNotFoundException() from exc
         return comment
+
+    def _lock(self, comment_id: int) -> Comment | None:
+        return (
+            self.db.query(Comment)
+            .filter(Comment.id == comment_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
 
     def _has_replies(self, comment_id: int) -> bool:
         return (
