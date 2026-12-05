@@ -82,15 +82,38 @@ class PresetService:
             )
         return False
 
-    def get_visible(self, user: User | None, preset_id: int) -> Preset:
-        preset = self.db.query(Preset).filter(Preset.id == preset_id).first()
+    # Concurrence (plugin et site en même temps, plusieurs utilisateurs) :
+    # toute écriture qui dépend d'un comptage ou d'un état est faite sous
+    # verrou de ligne (SELECT ... FOR UPDATE), toujours dans le même ordre
+    # pour éviter les interblocages : l'utilisateur (limite de sa liste),
+    # puis le preset (statut, compteurs, partages).
+    def _lock_preset(self, preset_id: int) -> Preset | None:
+        return (
+            self.db.query(Preset)
+            .filter(Preset.id == preset_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+
+    def _lock_user(self, user_id: int) -> None:
+        """Sérialise les opérations sur la liste d'un même utilisateur."""
+        self.db.query(User.id).filter(User.id == user_id).with_for_update().first()
+
+    def get_visible(
+        self, user: User | None, preset_id: int, lock: bool = False
+    ) -> Preset:
+        if lock:
+            preset = self._lock_preset(preset_id)
+        else:
+            preset = self.db.query(Preset).filter(Preset.id == preset_id).first()
         if preset is None or not self.can_view(user, preset):
             raise PresetNotFoundException()
         return preset
 
-    def get_owned(self, user: User, preset_id: int) -> Preset:
+    def get_owned(self, user: User, preset_id: int, lock: bool = False) -> Preset:
         """Preset du user ; 403 s'il le voit sans en être propriétaire."""
-        preset = self.get_visible(user, preset_id)
+        preset = self.get_visible(user, preset_id, lock=lock)
         if preset.owner_id != user.id:
             raise NoPermissionException("You are not the owner of this preset.")
         return preset
@@ -105,6 +128,7 @@ class PresetService:
         if data.remixed_from_id is not None:
             self.get_visible(user, data.remixed_from_id)  # 404 si inaccessible
 
+        self._lock_user(user.id)
         if self.library_count(user.id) >= LIBRARY_MAX_ITEMS:
             raise LibraryFullException(LIBRARY_MAX_ITEMS)
 
@@ -146,7 +170,7 @@ class PresetService:
         return items, total
 
     def update(self, user: User, preset_id: int, data: PresetUpdateSchema) -> Preset:
-        preset = self.get_owned(user, preset_id)
+        preset = self.get_owned(user, preset_id, lock=True)
         fields = data.model_fields_set
 
         if "tags" in fields:
@@ -162,7 +186,7 @@ class PresetService:
         return preset
 
     def set_status(self, user: User, preset_id: int, status: str) -> Preset:
-        preset = self.get_owned(user, preset_id)
+        preset = self.get_owned(user, preset_id, lock=True)
         self._apply_status(preset, status)
         self.db.commit()
         self.db.refresh(preset)
@@ -171,7 +195,7 @@ class PresetService:
     def unpublish(self, user: User, preset_id: int) -> Preset:
         """Propriétaire ou modérateur. Repasse en Shared s'il reste des amis
         choisis, sinon en Private. Sans effet si le preset n'est pas publié."""
-        preset = self.db.query(Preset).filter(Preset.id == preset_id).first()
+        preset = self._lock_preset(preset_id)
         if preset is None or not (self.can_view(user, preset) or is_moderator(user)):
             raise PresetNotFoundException()
         if preset.owner_id != user.id and not is_moderator(user):
@@ -188,7 +212,7 @@ class PresetService:
     def delete(self, user: User, preset_id: int) -> None:
         """Propriétaire ou modérateur. Supprime le preset partout (listes,
         tags, partages) ; ses remix restent, sans lien."""
-        preset = self.db.query(Preset).filter(Preset.id == preset_id).first()
+        preset = self._lock_preset(preset_id)
         if preset is None or not (self.can_view(user, preset) or is_moderator(user)):
             raise PresetNotFoundException()
         if preset.owner_id != user.id and not is_moderator(user):
@@ -265,7 +289,8 @@ class PresetService:
         return visible
 
     def add_to_library(self, user: User, preset_id: int) -> LibraryItem:
-        preset = self.get_visible(user, preset_id)
+        self._lock_user(user.id)
+        preset = self.get_visible(user, preset_id, lock=True)
 
         exists = (
             self.db.query(LibraryItem)
@@ -287,15 +312,16 @@ class PresetService:
 
     def remove_from_library(self, user: User, preset_id: int) -> None:
         """Retire de la liste ; un preset du user reste dans « Mes presets »."""
+        self._lock_user(user.id)
+        preset = self._lock_preset(preset_id)
         item = (
             self.db.query(LibraryItem)
             .filter(LibraryItem.user_id == user.id, LibraryItem.preset_id == preset_id)
             .first()
         )
-        if item is None:
+        if item is None or preset is None:
             raise NotInLibraryException()
 
-        preset = item.preset
         self.db.delete(item)
         self.db.flush()
         self._refresh_saves_count(preset)
@@ -329,7 +355,7 @@ class PresetService:
         preset publié reste publié (les partages sont mémorisés)."""
         from services.notification_service import NotificationService
 
-        preset = self.get_owned(owner, preset_id)
+        preset = self.get_owned(owner, preset_id, lock=True)
         targets = list(dict.fromkeys(user_ids))  # dédoublonne, garde l'ordre
         not_friends = [uid for uid in targets if not self._are_friends(owner.id, uid)]
         if not_friends:
@@ -359,7 +385,7 @@ class PresetService:
         return preset
 
     def unshare(self, owner: User, preset_id: int, user_id: int) -> Preset:
-        preset = self.get_owned(owner, preset_id)
+        preset = self.get_owned(owner, preset_id, lock=True)
         if not self._share_exists(preset.id, user_id):
             raise ShareNotFoundException()
         self.remove_share(preset, user_id)
@@ -487,7 +513,7 @@ class PresetService:
         """Une note par compte ; noter à nouveau remplace l'ancienne note."""
         from services.notification_service import NotificationService
 
-        preset = self.get_visible(user, preset_id)
+        preset = self.get_visible(user, preset_id, lock=True)
         if preset.status != "published":
             raise PresetNotPublishedException()
         if preset.owner_id == user.id:
@@ -519,7 +545,7 @@ class PresetService:
         return preset
 
     def unrate(self, user: User, preset_id: int) -> Preset:
-        preset = self.get_visible(user, preset_id)
+        preset = self.get_visible(user, preset_id, lock=True)
         rating = self.db.get(Rating, (user.id, preset.id))
         if rating is not None:
             self.db.delete(rating)

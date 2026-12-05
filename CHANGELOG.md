@@ -16,11 +16,25 @@ Notifications: `GET /notifications`, `GET /notifications/unread-count`, read one
 Presets and history entries store the AI model that generated them (`model_id`, `model_name`); history entries keep their prompt.
 Tooltip level (`tooltip_mode`: all / audio / header / none) saved with the account and returned on sign-in and in the profile, shared by the website and the plugin.
 Changed
-Error contract: every error is `{"detail": {"error_code", "message"}}` with dedicated codes (`PRESET_NOT_FOUND`, `NOT_FRIENDS`, `ALREADY_IN_LIBRARY`, `COMMENTS_DISABLED`, `CANNOT_RATE_OWN`...); `schemas/error.py` removed.
+Error contract: every error, without exception, is `{"error_code", "detail"}` with dedicated codes (`PRESET_NOT_FOUND`, `NOT_FRIENDS`, `ALREADY_IN_LIBRARY`, `COMMENTS_DISABLED`, `CANNOT_RATE_OWN`...); `schemas/error.py` removed.
+Framework errors follow the same format: unknown route `NOT_FOUND` (404), wrong method `METHOD_NOT_ALLOWED` (405), unanticipated database conflict `CONFLICT` (409), unexpected error `INTERNAL_ERROR` (500, details only in the logs).
+Disabled account: one dedicated code everywhere, `ACCOUNT_DISABLED` (403), at sign-in too (was 401 `INVALID_CREDENTIALS`).
+Removing a share that does not exist returns `SHARE_NOT_FOUND` (was `USER_NOT_FOUND`).
+Validation messages no longer start with "Value error,"; every error message is in English and ends with a period.
 Rate limiting extended to preset, comment and friend writes.
+Fixed
+Concurrent access (plugin and website at the same time, several users): writes that depend on a count or a state now run under row locks (`SELECT ... FOR UPDATE`, fixed order user then preset, root comment before replies), so:
+the 100-preset list limit can no longer be exceeded by simultaneous adds or saves;
+popularity and rating counters stay exact when users act at the same time;
+the same user rating twice at once (plugin + website) keeps one rating, no error;
+a reply posted while its comment is being deleted is never silently lost;
+account settings created by two requests at once no longer return 409.
+A plain comment no longer shows up in the Versions tab (JSON `null` stored instead of SQL `NULL`).
 Infra
 Alembic migrations 0004 to 0010 (history prompt, presets and library, community, tooltip mode, preset model; preset badges added then dropped).
-Tests: community, edge cases, error contract and presets.
+Tests: community, edge cases, error contract and presets; 100% line coverage.
+Concurrency tests on a real Postgres (`tests/test_concurrency_pg.py`, run when `TEST_DATABASE_URL` is set); CI now starts a Postgres service for them.
+`pytest-cov` added to the dev requirements.
 
 [1.4.0] - Security Hardening, Alembic and CI
 Security

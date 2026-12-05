@@ -69,8 +69,25 @@ jobs:
   tests:
     name: Unit tests
     runs-on: ubuntu-latest
+    # Postgres jetable pour les tests d'accès simultanés (verrous de ligne),
+    # que SQLite ne peut pas reproduire : tests/test_concurrency_pg.py
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: harmonia_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d harmonia_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     env:
       PYTHONPATH: .
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/harmonia_test
     steps:
       - uses: actions/checkout@v4
         with:
