@@ -37,11 +37,20 @@ Designed for **scalable frontend integration** (mobile & web).
 git clone https://github.com/Harmonia-EIP/Harmonia-Backend.git
 cd Harmonia-Backend
 
+python -m venv .venv
+source .venv/bin/activate                  # Windows : .venv\Scripts\activate
 pip install -r requirements-dev.txt
+
+createdb harmoniadatabase                  # base PostgreSQL vide
+cp .env.example .env                       # puis renseigner DATABASE_URL et JWT_SECRET
 python migrate.py                          # crée / met à jour le schéma
 SEED_TEST_USERS=1 python -m seed_initial_data   # rôles + comptes de test (dev uniquement)
 uvicorn main:app --reload
 ```
+
+L'API répond sur http://localhost:8000 : `GET /health` vérifie la base, `/docs` ouvre le Swagger.
+
+Sous PowerShell, remplacer la ligne du seed par `$env:SEED_TEST_USERS=1; python -m seed_initial_data`.
 
 ---
 
@@ -146,4 +155,4 @@ EIP Project - Epitech 2027
 
 ## 👥 Support
 
-For issues or contributions, open a GitHub issue or pull request.
+For a bug or a question, open a GitHub issue. To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
