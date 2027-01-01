@@ -32,8 +32,11 @@ jobs:
       # On travaille sur la branche de la PR (pas le merge commit) pour pouvoir
       # y pousser le formatage. PR_TOKEN : le push redéclenche la CI, ce que
       # GITHUB_TOKEN ne fait pas.
+      # repository : la branche d'un fork n'existe que dans le fork. GitHub n'y
+      # donne pas accès à PR_TOKEN, le jeton par défaut (lecture seule) suffit.
       - uses: actions/checkout@v4
         with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.event.pull_request.head.ref }}
           token: ${{ secrets.PR_TOKEN || github.token }}
 
@@ -50,7 +53,7 @@ jobs:
         run: ruff format .
 
       - name: Commit formatting
-        # Impossible de pousser sur la branche d'un fork : on ignore alors.
+        # Impossible de pousser sur la branche d'un fork : voir l'étape suivante.
         if: github.event.pull_request.head.repo.full_name == github.repository
         run: |
           if git diff --quiet; then
@@ -62,6 +65,17 @@ jobs:
           git commit -am "[STYLE] ruff format"
           git push
           echo "::notice::Formatage appliqué et poussé sur la branche"
+
+      - name: Check formatting (fork)
+        # La CI ne peut pas corriger le formatage à la place du contributeur :
+        # on le signale au lieu de laisser passer.
+        if: github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          if ! git diff --quiet; then
+            git diff --stat
+            echo "::error::Code non formaté : lancez 'ruff format .' puis poussez le résultat"
+            exit 1
+          fi
 
       - name: Ruff lint
         run: ruff check .
