@@ -10,7 +10,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, model_validator
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import (
+    DBAPIError,
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    ProgrammingError,
+)
 
 import exceptions.custom_exceptions as ce
 from exceptions.custom_exceptions import AppException, ErrorCode
@@ -34,6 +41,7 @@ HANDLER_CODES = {
     ErrorCode.METHOD_NOT_ALLOWED,
     ErrorCode.HTTP_ERROR,
     ErrorCode.CONFLICT,
+    ErrorCode.DATABASE_UNAVAILABLE,
     ErrorCode.INTERNAL_ERROR,
 }
 
@@ -192,6 +200,66 @@ def test_unexpected_error_hides_internal_details(client):
 def test_unanticipated_db_conflict_is_409(client):
     detail = assert_contract(client.get("/conflict"), 409, ErrorCode.CONFLICT)
     assert "duplicate key" not in detail
+
+
+class PgError(Exception):
+    """Erreur psycopg2 avec son code PostgreSQL."""
+
+    def __init__(self, pgcode):
+        super().__init__("secret host 10.0.0.1")
+        self.pgcode = pgcode
+
+
+def call_with_db_error(error: DBAPIError):
+    app = FastAPI()
+
+    @app.get("/db")
+    def db():
+        raise error
+
+    register_exception_handlers(app)
+    return TestClient(app, raise_server_exceptions=False).get("/db")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OperationalError("SELECT", {}, PgError(None)),  # connexion refusée
+        OperationalError("SELECT", {}, PgError("08006")),  # connexion perdue
+        OperationalError("SELECT", {}, PgError("57P01")),  # arrêt de PostgreSQL
+        OperationalError("SELECT", {}, PgError("57P03")),  # démarrage en cours
+        OperationalError("SELECT", {}, PgError("53300")),  # trop de connexions
+        InterfaceError("SELECT", {}, PgError(None), connection_invalidated=True),
+    ],
+)
+def test_database_unavailable_is_503(error):
+    detail = assert_contract(
+        call_with_db_error(error), 503, ErrorCode.DATABASE_UNAVAILABLE
+    )
+    assert "secret" not in detail
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OperationalError("UPDATE", {}, PgError("40P01")),  # deadlock
+        OperationalError("SELECT", {}, PgError("57014")),  # requête annulée
+        ProgrammingError("SELECT", {}, PgError("42P01")),  # table absente
+    ],
+)
+def test_other_database_errors_stay_500(error):
+    detail = assert_contract(call_with_db_error(error), 500, ErrorCode.INTERNAL_ERROR)
+    assert "secret" not in detail
+
+
+def test_refused_postgres_connection_is_503():
+    """Vrai pilote psycopg2, sur un port où rien n'écoute."""
+    engine = create_engine("postgresql://user:pass@127.0.0.1:1/none")
+    with pytest.raises(OperationalError) as caught, engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+    assert_contract(
+        call_with_db_error(caught.value), 503, ErrorCode.DATABASE_UNAVAILABLE
+    )
 
 
 def test_validation_errors(client):

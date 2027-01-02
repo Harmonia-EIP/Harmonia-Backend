@@ -6,6 +6,7 @@
 - validation des requêtes : VALIDATION_ERROR (ou INVALID_EMAIL) ;
 - route inconnue / mauvaise méthode : NOT_FOUND / METHOD_NOT_ALLOWED ;
 - conflit d'unicité en base non anticipé : CONFLICT (409) ;
+- base de données injoignable : DATABASE_UNAVAILABLE (503) ;
 - toute autre erreur : INTERNAL_ERROR (500), détail réel seulement dans les logs.
 """
 
@@ -14,7 +15,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .custom_exceptions import AppException, ErrorCode
@@ -87,6 +88,34 @@ async def integrity_error_handler(request: Request, exc: IntegrityError):
     )
 
 
+def is_database_unavailable(exc: DBAPIError) -> bool:
+    """Vrai si la base est injoignable, faux pour les autres erreurs SQL
+    (deadlock, requête invalide...)."""
+    if exc.connection_invalidated:
+        return True
+    if not isinstance(exc, OperationalError):
+        return False
+    # Connexion refusée : psycopg2 ne donne aucun code. Sinon : classe 08
+    # (connexion perdue), 57P0x (arrêt ou démarrage), 53300 (trop de connexions).
+    pgcode = getattr(exc.orig, "pgcode", None)
+    return pgcode is None or pgcode.startswith(("08", "57P0")) or pgcode == "53300"
+
+
+async def database_error_handler(request: Request, exc: DBAPIError):
+    """Base injoignable : 503, le client peut réessayer plus tard.
+    Toute autre erreur SQL reste une erreur interne (500)."""
+    if not is_database_unavailable(exc):
+        raise exc
+    logger.error(
+        "Database unavailable on %s %s: %s", request.method, request.url.path, exc.orig
+    )
+    return error_response(
+        503,
+        ErrorCode.DATABASE_UNAVAILABLE,
+        "Service temporarily unavailable, please try again later.",
+    )
+
+
 async def unhandled_exception_handler(request: Request, exc: Exception):
     logger.exception("Unhandled error on %s %s", request.method, request.url.path)
     return error_response(500, ErrorCode.INTERNAL_ERROR, "Internal server error.")
@@ -99,4 +128,5 @@ def register_exception_handlers(app: FastAPI) -> None:
     )
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(IntegrityError, integrity_error_handler)
+    app.add_exception_handler(DBAPIError, database_error_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
